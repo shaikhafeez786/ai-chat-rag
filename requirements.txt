@@ -1,0 +1,11 @@
+streamlit
+langchain
+langchain-core
+langchain-text-splitters
+langchain-community
+langchain-chroma
+langchain-huggingface
+langchain-ollama
+chromadb
+pypdf
+sentence-transformers
