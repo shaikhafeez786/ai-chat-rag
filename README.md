@@ -162,3 +162,14 @@ ai-chat-rag/
 
 └── README.md
 
+
+## 🖥️ Application Screenshots
+
+### AI Chat Interface
+
+![AI Chat RAG Assistant](screenshots/chat-interface.png)
+
+### Welcome Screen
+
+![AI Chat RAG Welcome Screen](screenshots/welcome-screen.png)
+
