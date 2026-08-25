@@ -1,4 +1,5 @@
 import os
+import glob
 import tempfile
 
 from langchain_community.document_loaders import PyPDFLoader
@@ -11,13 +12,28 @@ from langchain_chroma import Chroma
 # CONFIGURATION
 # ============================================================
 
-CHROMA_PATH = "./chroma_db"
+BASE_DIR = os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))
+)
 
-EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+DOCUMENTS_FOLDER = os.path.join(
+    BASE_DIR,
+    "data",
+    "documents"
+)
+
+CHROMA_PATH = os.path.join(
+    BASE_DIR,
+    "chroma_db"
+)
+
+EMBEDDING_MODEL = (
+    "sentence-transformers/all-MiniLM-L6-v2"
+)
 
 
 # ============================================================
-# LOAD EMBEDDING MODEL
+# LOAD EMBEDDINGS
 # ============================================================
 
 def load_embeddings():
@@ -37,34 +53,181 @@ def load_embeddings():
 
 
 # ============================================================
-# LOAD CHROMADB
+# CREATE CHROMADB FROM PDF DOCUMENTS
+# ============================================================
+
+def create_vectorstore():
+
+    if not os.path.exists(DOCUMENTS_FOLDER):
+
+        raise FileNotFoundError(
+            "The data/documents folder does not exist."
+        )
+
+
+    pdf_files = glob.glob(
+        os.path.join(
+            DOCUMENTS_FOLDER,
+            "*.pdf"
+        )
+    )
+
+
+    if not pdf_files:
+
+        raise FileNotFoundError(
+            "No PDF documents were found in "
+            "data/documents."
+        )
+
+
+    all_documents = []
+
+
+    # --------------------------------------------------------
+    # Load PDFs
+    # --------------------------------------------------------
+
+    for pdf_file in pdf_files:
+
+        try:
+
+            loader = PyPDFLoader(
+                pdf_file
+            )
+
+            documents = loader.load()
+
+        except Exception as e:
+
+            raise RuntimeError(
+                f"Unable to read PDF: "
+                f"{os.path.basename(pdf_file)}"
+            ) from e
+
+
+        for document in documents:
+
+            document.metadata[
+                "source_file"
+            ] = os.path.basename(pdf_file)
+
+
+        all_documents.extend(
+            documents
+        )
+
+
+    if not all_documents:
+
+        raise RuntimeError(
+            "No readable PDF pages were found."
+        )
+
+
+    # --------------------------------------------------------
+    # Split documents
+    # --------------------------------------------------------
+
+    text_splitter = RecursiveCharacterTextSplitter(
+        chunk_size=700,
+        chunk_overlap=100
+    )
+
+
+    chunks = text_splitter.split_documents(
+        all_documents
+    )
+
+
+    if not chunks:
+
+        raise RuntimeError(
+            "No readable text chunks were created."
+        )
+
+
+    # --------------------------------------------------------
+    # Create embeddings
+    # --------------------------------------------------------
+
+    embeddings = load_embeddings()
+
+
+    # --------------------------------------------------------
+    # Create ChromaDB
+    # --------------------------------------------------------
+
+    vectorstore = Chroma.from_documents(
+        documents=chunks,
+        embedding=embeddings,
+        persist_directory=CHROMA_PATH
+    )
+
+
+    return vectorstore
+
+
+# ============================================================
+# LOAD OR CREATE CHROMADB
 # ============================================================
 
 def load_vectorstore():
 
-    if not os.path.exists(CHROMA_PATH):
-
-        raise FileNotFoundError(
-            "ChromaDB does not exist. "
-            "Please run `python app\\ingest.py` first."
-        )
-
     try:
 
         embeddings = load_embeddings()
+
+
+        # ----------------------------------------------------
+        # If ChromaDB does not exist, create it automatically
+        # ----------------------------------------------------
+
+        if not os.path.exists(CHROMA_PATH):
+
+            return create_vectorstore()
+
+
+        # ----------------------------------------------------
+        # Load existing ChromaDB
+        # ----------------------------------------------------
 
         vectorstore = Chroma(
             persist_directory=CHROMA_PATH,
             embedding_function=embeddings
         )
 
+
+        # ----------------------------------------------------
+        # Make sure database contains documents
+        # ----------------------------------------------------
+
+        try:
+
+            count = vectorstore._collection.count()
+
+        except Exception:
+
+            count = 0
+
+
+        if count == 0:
+
+            return create_vectorstore()
+
+
         return vectorstore
+
+
+    except FileNotFoundError:
+
+        raise
+
 
     except Exception as e:
 
         raise RuntimeError(
-            "Unable to load ChromaDB. "
-            "The database may be missing or corrupted."
+            "Unable to load or create ChromaDB."
         ) from e
 
 
@@ -78,18 +241,22 @@ def document_exists(filename):
 
         return False
 
+
     try:
 
         vectorstore = load_vectorstore()
+
 
         results = vectorstore.get(
             include=["metadatas"]
         )
 
+
         metadatas = results.get(
             "metadatas",
             []
         )
+
 
         for metadata in metadatas:
 
@@ -97,15 +264,18 @@ def document_exists(filename):
 
                 continue
 
+
             source_file = metadata.get(
                 "source_file"
             )
+
 
             if not source_file:
 
                 source_file = metadata.get(
                     "source"
                 )
+
 
             if source_file:
 
@@ -115,11 +285,18 @@ def document_exists(filename):
                     .split("/")[-1]
                 )
 
-                if source_file.lower() == filename.lower():
+
+                if (
+                    source_file.lower()
+                    ==
+                    filename.lower()
+                ):
 
                     return True
 
+
         return False
+
 
     except Exception as e:
 
@@ -151,13 +328,9 @@ def process_uploaded_pdf(uploaded_file):
     if not filename:
 
         raise ValueError(
-            "The uploaded file does not have a valid filename."
+            "The uploaded PDF does not have a valid filename."
         )
 
-
-    # --------------------------------------------------------
-    # Check file extension
-    # --------------------------------------------------------
 
     if not filename.lower().endswith(".pdf"):
 
@@ -167,7 +340,7 @@ def process_uploaded_pdf(uploaded_file):
 
 
     # --------------------------------------------------------
-    # Check file size
+    # Read file
     # --------------------------------------------------------
 
     file_bytes = uploaded_file.getvalue()
@@ -181,7 +354,7 @@ def process_uploaded_pdf(uploaded_file):
 
 
     # --------------------------------------------------------
-    # Prevent duplicate documents
+    # Check duplicate
     # --------------------------------------------------------
 
     if document_exists(filename):
@@ -234,19 +407,15 @@ def process_uploaded_pdf(uploaded_file):
             ) from e
 
 
-        # ----------------------------------------------------
-        # Check pages
-        # ----------------------------------------------------
-
         if not documents:
 
             raise ValueError(
-                "The PDF does not contain any readable pages."
+                "The PDF does not contain readable pages."
             )
 
 
         # ----------------------------------------------------
-        # Add original filename
+        # Add filename metadata
         # ----------------------------------------------------
 
         for document in documents:
@@ -279,11 +448,9 @@ def process_uploaded_pdf(uploaded_file):
         # Split into chunks
         # ----------------------------------------------------
 
-        text_splitter = (
-            RecursiveCharacterTextSplitter(
-                chunk_size=700,
-                chunk_overlap=100
-            )
+        text_splitter = RecursiveCharacterTextSplitter(
+            chunk_size=700,
+            chunk_overlap=100
         )
 
 
@@ -291,10 +458,6 @@ def process_uploaded_pdf(uploaded_file):
             documents
         )
 
-
-        # ----------------------------------------------------
-        # Check chunks
-        # ----------------------------------------------------
 
         if not chunks:
 
@@ -311,38 +474,23 @@ def process_uploaded_pdf(uploaded_file):
 
 
         # ----------------------------------------------------
-        # Check ChromaDB
+        # Load or create ChromaDB
         # ----------------------------------------------------
 
         if not os.path.exists(CHROMA_PATH):
 
-            raise FileNotFoundError(
-                "ChromaDB does not exist. "
-                "Run `python app\\ingest.py` before uploading "
-                "additional documents."
-            )
+            vectorstore = create_vectorstore()
 
-
-        # ----------------------------------------------------
-        # Load existing ChromaDB
-        # ----------------------------------------------------
-
-        try:
+        else:
 
             vectorstore = Chroma(
                 persist_directory=CHROMA_PATH,
                 embedding_function=embeddings
             )
 
-        except Exception as e:
-
-            raise RuntimeError(
-                "Unable to open ChromaDB."
-            ) from e
-
 
         # ----------------------------------------------------
-        # Add documents to ChromaDB
+        # Add uploaded document
         # ----------------------------------------------------
 
         try:
@@ -359,10 +507,6 @@ def process_uploaded_pdf(uploaded_file):
             ) from e
 
 
-        # ----------------------------------------------------
-        # Return processing information
-        # ----------------------------------------------------
-
         return {
             "filename": filename,
             "pages": len(documents),
@@ -373,7 +517,7 @@ def process_uploaded_pdf(uploaded_file):
     finally:
 
         # ----------------------------------------------------
-        # Always remove temporary PDF
+        # Remove temporary file
         # ----------------------------------------------------
 
         if (
