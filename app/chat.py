@@ -1,7 +1,7 @@
 import streamlit as st
 import re
 
-from langchain_ollama import OllamaLLM
+from langchain_google_genai import ChatGoogleGenerativeAI
 
 from utils import (
     load_vectorstore,
@@ -179,8 +179,8 @@ with st.sidebar:
     st.write("🔗 LangChain")
     st.write("🔎 ChromaDB")
     st.write("🧠 Hugging Face Embeddings")
-    st.write("🦙 Ollama")
-    st.write("🤖 Llama 3.2")
+    st.write("✨ Google Gemini")
+    st.write("🤖 Gemini 2.5 Flash-Lite")
 
 
     st.divider()
@@ -196,7 +196,7 @@ with st.sidebar:
     ):
 
         st.write(
-            "**LLM:** Llama 3.2 3B"
+            "**LLM:** Gemini 2.5 Flash-Lite"
         )
 
         st.write(
@@ -343,7 +343,7 @@ with st.sidebar:
     )
 
     st.caption(
-        "Powered by RAG + Llama 3.2"
+        "Powered by RAG + Gemini"
     )
 
 
@@ -397,14 +397,16 @@ except Exception:
 
 
 # ============================================================
-# 6. LOAD OLLAMA
+# 6. LOAD GEMINI
 # ============================================================
 
 @st.cache_resource
 def load_llm():
 
-    return OllamaLLM(
-        model="llama3.2:3b"
+    return ChatGoogleGenerativeAI(
+        model="gemini-3.5-flash-lite",
+        google_api_key=st.secrets["GOOGLE_API_KEY"],
+        temperature=0
     )
 
 
@@ -413,19 +415,12 @@ try:
     llm = load_llm()
 
 
-except Exception:
+except Exception as e:
 
-    st.error(
-        "🦙 Ollama is not available."
-    )
+    st.error(f"🔑 Gemini configuration error: {e}")
 
     st.info(
-        "Make sure Ollama is installed and running."
-    )
-
-    st.code(
-        "ollama list",
-        language="cmd"
+        "Add GOOGLE_API_KEY to .streamlit/secrets.toml."
     )
 
     st.stop()
@@ -1005,9 +1000,11 @@ ANSWER:
                     "🧠 Searching the knowledge base..."
                 ):
 
-                    answer = llm.invoke(
+                    response = llm.invoke(
                         prompt
-                    ).strip()
+                    )
+
+                    answer = response.text.strip()
 
 
                 # --------------------------------------------
@@ -1053,7 +1050,9 @@ ANSWER:
             sources = []
 
 
-        except Exception:
+        except Exception as e:
+
+            st.error(f"Gemini error: {e}")
 
             answer = (
                 "⚠️ Something went wrong while generating "
